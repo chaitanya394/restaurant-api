@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DineFinder — Restaurant Search & Reservations</title>
+  <style>
+    :root {
+      --primary: #e23744;
+      --primary-dark: #c42330;
+      --bg: #f8f9fa;
+      --card: #ffffff;
+      --text: #1c1c1c;
+      --muted: #696969;
+      --border: #e8e8e8;
+      --veg: #0f8a65;
+      --nonveg: #b51924;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 12px;
+      align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 10;
+    }
+    .brand { font-size: 1.4rem; font-weight: 800; color: var(--primary); }
+    .auth-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    select, input, button {
+      padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.92rem;
+    }
+    button { background: var(--primary); color: #fff; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { background: var(--primary-dark); }
+    button.secondary { background: #f1f1f1; color: var(--text); }
+    button.secondary:hover { background: #e2e2e2; }
+    .container { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 2px solid var(--border); padding-bottom: 10px; }
+    .tab-btn { background: transparent; color: var(--muted); font-size: 1rem; padding: 8px 16px; }
+    .tab-btn.active { background: var(--primary); color: #fff; }
+    .filters {
+      background: var(--card); padding: 16px; border-radius: 12px; border: 1px solid var(--border);
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 20px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 18px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; display: flex; flex-direction: column; justify-content: space-between;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .card h3 { margin: 0 0 6px; font-size: 1.15rem; }
+    .rating { background: #267e3e; color: #fff; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 0.85rem; }
+    .badge { display: inline-block; font-size: 0.78rem; padding: 2px 8px; border-radius: 4px; font-weight: 600; margin-bottom: 8px; }
+    .veg { background: #e6f6f0; color: var(--veg); }
+    .nonveg { background: #fdecec; color: var(--nonveg); }
+    .meta { color: var(--muted); font-size: 0.88rem; line-height: 1.5; margin: 6px 0; }
+    .offer { background: #fff8e6; color: #8a5a00; padding: 6px 8px; border-radius: 6px; font-size: 0.82rem; margin: 8px 0; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
+    .actions button { flex: 1; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: #222; color: #fff;
+      padding: 12px 18px; border-radius: 8px; display: none; z-index: 100; max-width: 360px;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: none;
+      align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal { background: #fff; padding: 24px; border-radius: 12px; width: 90%; max-width: 420px; }
+    .modal h2 { margin-top: 0; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+    .form-group input, .form-group select { width: 100%; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat-box { background: #fff; padding: 16px; border-radius: 10px; border: 1px solid var(--border); text-align: center; }
+    .stat-box h4 { margin: 0; color: var(--muted); font-size: 0.85rem; }
+    .stat-box p { margin: 8px 0 0; font-size: 1.5rem; font-weight: 800; color: var(--primary); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">🍽️ DineFinder</div>
+  <div class="auth-bar">
+    <label for="roleSelect">Role:</label>
+    <select id="roleSelect" onchange="switchRole()">
+      <option value="user">User (Diner)</option>
+      <option value="owner">Owner (Manager)</option>
+    </select>
+    <label for="idInput">ID:</label>
+    <input type="number" id="idInput" value="1" min="1" style="width:70px" onchange="refreshActiveTab()" />
+    <button class="secondary" onclick="openSignupModal()">+ Sign Up</button>
+  </div>
+</header>
+
+<div class="container">
+  <!-- USER TABS -->
+  <div id="userTabs" class="tabs">
+    <button class="tab-btn active" onclick="showTab('explore', this)">🔍 Explore Restaurants</button>
+    <button class="tab-btn" onclick="showTab('bookmarks', this)">❤️ My Bookmarks</button>
+    <button class="tab-btn" onclick="showTab('reservations', this)">📅 My Reservations</button>
+  </div>
+
+  <!-- OWNER TABS -->
+  <div id="ownerTabs" class="tabs hidden">
+    <button class="tab-btn active" onclick="showTab('ownerRest', this)">🏪 My Restaurants</button>
+    <button class="tab-btn" onclick="showTab('ownerStats', this)">📊 Revenue & Stats</button>
+  </div>
+
+  <!-- EXPLORE VIEW -->
+  <div id="tab-explore">
+    <div class="filters">
+      <input type="text" id="fName" placeholder="Search name..." oninput="loadRestaurants()" />
+      <input type="text" id="fCuisine" placeholder="Cuisine (e.g. Biryani)" oninput="loadRestaurants()" />
+      <select id="fVeg" onchange="loadRestaurants()">
+        <option value="">All Food Types</option>
+        <option value="Pure Veg">Pure Veg</option>
+        <option value="Veg & Non-Veg">Veg & Non-Veg</option>
+      </select>
+      <input type="number" id="fCost" placeholder="Max cost ₹ (e.g. 300)" oninput="loadRestaurants()" />
+      <select id="fSort" onchange="loadRestaurants()">
+        <option value="">Sort: Default</option>
+        <option value="rating">Highest Rated</option>
+        <option value="cost">Lowest Cost</option>
+        <option value="distance">Nearest First</option>
+      </select>
+    </div>
+    <div id="restaurantList" class="grid"></div>
+  </div>
+
+  <!-- USER BOOKMARKS VIEW -->
+  <div id="tab-bookmarks" class="hidden">
+    <div id="bookmarkList" class="grid"></div>
+  </div>
+
+  <!-- USER RESERVATIONS VIEW -->
+  <div id="tab-reservations" class="hidden">
+    <div id="reservationList" class="grid"></div>
+  </div>
+
+  <!-- OWNER RESTAURANTS VIEW -->
+  <div id="tab-ownerRest" class="hidden">
+    <button style="margin-bottom:16px" onclick="openAddRestModal()">+ Add New Restaurant</button>
+    <div id="ownerRestList" class="grid"></div>
+  </div>
+
+  <!-- OWNER STATS VIEW -->
+  <div id="tab-ownerStats" class="hidden">
+    <div id="statsSummary" class="stats-grid"></div>
+    <h3>Per-Restaurant Breakdown</h3>
+    <div id="statsBreakdown" class="grid"></div>
+  </div>
+</div>
+
+<!-- BOOKING MODAL -->
+<div id="bookModal" class="modal-backdrop">
+  <div class="modal">
+    <h2 id="bookTitle">Reserve a Table</h2>
+    <input type="hidden" id="bookRestId" />
+    <div class="form-group">
+      <label>Visit Date</label>
+      <input type="date" id="bookDate" />
+    </div>
+    <div class="form-group">
+      <label>Visit Time (24-hr HH:MM)</label>
+      <input type="time" id="bookTime" value="19:30" />
+    </div>
+    <div class="form-group">
+      <label>Guests (Members)</label>
+      <input type="number" id="bookMembers" value="2" min="1" max="50" />
+    </div>
+    <div class="form-group">
+      <label>Cuisine Preference</label>
+      <input type="text" id="bookCuisine" value="any" />
+    </div>
+    <div class="actions">
+      <button class="secondary" onclick="closeModals()">Cancel</button>
+      <button onclick="submitBooking()">Confirm Booking</button>
+    </div>
+  </div>
+</div>
+
+<!-- SIGNUP MODAL -->
+<div id="signupModal" class="modal-backdrop">
+  <div class="modal">
+    <h2>Create Account</h2>
+    <div class="form-group">
+      <label>Role</label>
+      <select id="suRole">
+        <option value="user">User</option>
+        <option value="owner">Owner</option>
+      </select>
+    </div>
+    <div class="form-group"><label>Full Name</label><input type="text" id="suName" placeholder="Aarav Sharma" /></div>
+    <div class="form-group"><label>Email</label><input type="email" id="suEmail" placeholder="name@example.com" /></div>
+    <div class="form-group"><label>Phone (optional)</label><input type="text" id="suPhone" placeholder="+91 98765 00000" /></div>
+    <div class="actions">
+      <button class="secondary" onclick="closeModals()">Cancel</button>
+      <button onclick="submitSignup()">Sign Up</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD RESTAURANT MODAL -->
+<div id="addRestModal" class="modal-backdrop">
+  <div class="modal">
+    <h2>Add Restaurant</h2>
+    <div class="form-group"><label>Name</label><input type="text" id="arName" placeholder="Spice Garden" /></div>
+    <div class="form-group"><label>Distance (km)</label><input type="number" step="0.1" id="arDist" value="1.0" /></div>
+    <div class="form-group"><label>Avg Cost per Person (₹)</label><input type="number" id="arCost" value="300" /></div>
+    <div class="form-group">
+      <label>Food Type</label>
+      <select id="arVeg"><option value="Pure Veg">Pure Veg</option><option value="Veg & Non-Veg">Veg & Non-Veg</option></select>
+    </div>
+    <div class="form-group"><label>Cuisines</label><input type="text" id="arCuisines" placeholder="North Indian, Chinese" /></div>
+    <div class="form-group"><label>Timings</label><input type="text" id="arTimings" value="11:00 AM - 11:00 PM" /></div>
+    <div class="form-group"><label>Seating Capacity</label><input type="number" id="arCap" value="40" /></div>
+    <div class="actions">
+      <button class="secondary" onclick="closeModals()">Cancel</button>
+      <button onclick="submitAddRestaurant()">Create Restaurant</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+  const API = "http://127.0.0.1:8000";
+  let currentTab = "explore";
+
+  function role() { return document.getElementById("roleSelect").value; }
+  function personId() { return parseInt(document.getElementById("idInput").value || "1", 10); }
+
+  function toast(msg, isError = false) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.style.background = isError ? "#b51924" : "#1f7a3e";
+    el.style.display = "block";
+    setTimeout(() => el.style.display = "none", 3500);
+  }
+
+  async function apiFetch(path, options = {}) {
+    options.headers = {
+      "Content-Type": "application/json",
+      "X-Role": role(),
+      ...(options.headers || {})
+    };
+    const res = await fetch(API + path, options);
+    if (res.status === 204) return null;
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Request failed");
+    return data;
+  }
+
+  function switchRole() {
+    const isUser = role() === "user";
+    document.getElementById("userTabs").classList.toggle("hidden", !isUser);
+    document.getElementById("ownerTabs").classList.toggle("hidden", isUser);
+    const firstBtn = document.querySelector(isUser ? "#userTabs .tab-btn" : "#ownerTabs .tab-btn");
+    showTab(isUser ? "explore" : "ownerRest", firstBtn);
+  }
+
+  function showTab(tab, btn) {
+    currentTab = tab;
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+    ["explore", "bookmarks", "reservations", "ownerRest", "ownerStats"].forEach(t => {
+      document.getElementById("tab-" + t).classList.toggle("hidden", t !== tab);
+    });
+    refreshActiveTab();
+  }
+
+  function refreshActiveTab() {
+    if (currentTab === "explore") loadRestaurants();
+    if (currentTab === "bookmarks") loadBookmarks();
+    if (currentTab === "reservations") loadReservations();
+    if (currentTab === "ownerRest") loadOwnerRestaurants();
+    if (currentTab === "ownerStats") loadOwnerStats();
+  }
+
+  async function loadRestaurants() {
+    const params = new URLSearchParams({ limit: 50 });
+    const name = document.getElementById("fName").value.trim();
+    const cuisine = document.getElementById("fCuisine").value.trim();
+    const veg = document.getElementById("fVeg").value;
+    const cost = document.getElementById("fCost").value;
+    const sort = document.getElementById("fSort").value;
+    if (name) params.set("name", name);
+    if (cuisine) params.set("cuisine", cuisine);
+    if (veg) params.set("food_type", veg);
+    if (cost) params.set("max_cost", cost);
+    if (sort) params.set("sort_by", sort);
+
+    try {
+      const list = await apiFetch("/restaurants?" + params.toString());
+      document.getElementById("restaurantList").innerHTML = list.map(r => `
+        <div class="card">
+          <div>
+            <div class="card-top">
+              <h3>${r.name}</h3>
+              <span class="rating">★ ${r.rating}</span>
+            </div>
+            <span class="badge ${r.food_type === 'Pure Veg' ? 'veg' : 'nonveg'}">${r.food_type}</span>
+            <div class="meta">
+              <div><strong>Cuisines:</strong> ${r.cuisines}</div>
+              <div><strong>Cost:</strong> ₹${r.avg_cost}/person • <strong>Dist:</strong> ${r.distance_km} km</div>
+              <div><strong>Hours:</strong> ${r.timings} • <strong>Seats:</strong> ${r.seating_capacity}</div>
+            </div>
+            ${r.offers ? `<div class="offer">🏷️ ${r.offers}</div>` : ""}
+          </div>
+          <div class="actions">
+            <button class="secondary" onclick="addBookmark(${r.id})">❤️ Save</button>
+            <button onclick="openBookModal(${r.id}, '${r.name.replace(/'/g, "\\'")}')">Reserve Table</button>
+          </div>
+        </div>
+      `).join("");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function addBookmark(restaurantId) {
+    try {
+      await apiFetch("/bookmarks", {
+        method: "POST",
+        body: JSON.stringify({ user_id: personId(), restaurant_id: restaurantId })
+      });
+      toast("Restaurant bookmarked!");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function loadBookmarks() {
+    try {
+      const list = await apiFetch(`/users/${personId()}/bookmarks`);
+      document.getElementById("bookmarkList").innerHTML = list.length ? list.map(b => `
+        <div class="card">
+          <div>
+            <h3>${b.restaurant_name}</h3>
+            <div class="meta">Saved on: ${b.saved_on}</div>
+          </div>
+          <div class="actions">
+            <button class="secondary" onclick="removeBookmark(${b.id})">Remove</button>
+            <button onclick="openBookModal(${b.restaurant_id}, '${b.restaurant_name.replace(/'/g, "\\'")}')">Reserve</button>
+          </div>
+        </div>
+      `).join("") : "<p>No bookmarks yet.</p>";
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function removeBookmark(id) {
+    try {
+      await apiFetch(`/bookmarks/${id}?user_id=${personId()}`, { method: "DELETE" });
+      toast("Bookmark removed");
+      loadBookmarks();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function openBookModal(restId, name) {
+    document.getElementById("bookRestId").value = restId;
+    document.getElementById("bookTitle").textContent = "Reserve at " + name;
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().split("T")[0];
+    document.getElementById("bookDate").value = tomorrow;
+    document.getElementById("bookModal").style.display = "flex";
+  }
+
+  async function submitBooking() {
+    try {
+      const res = await apiFetch("/reservations", {
+        method: "POST",
+        body: JSON.stringify({
+          user_id: personId(),
+          restaurant_id: parseInt(document.getElementById("bookRestId").value, 10),
+          visit_date: document.getElementById("bookDate").value,
+          visit_time: document.getElementById("bookTime").value,
+          members: parseInt(document.getElementById("bookMembers").value, 10),
+          cuisine_preference: document.getElementById("bookCuisine").value || "any"
+        })
+      });
+      closeModals();
+      toast(`Reserved! Est. cost: ₹${res.estimated_cost}`);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function loadReservations() {
+    try {
+      const list = await apiFetch(`/users/${personId()}/reservations`);
+      document.getElementById("reservationList").innerHTML = list.length ? list.map(r => `
+        <div class="card">
+          <div>
+            <h3>Reservation #${r.id} (Restaurant #${r.restaurant_id})</h3>
+            <div class="meta">
+              <div><strong>When:</strong> ${r.visit_date} at ${r.visit_time}</div>
+              <div><strong>Party:</strong> ${r.members} guests • <strong>Cuisine:</strong> ${r.cuisine_preference}</div>
+              <div><strong>Est. Cost:</strong> ₹${r.estimated_cost} (₹${r.cost_per_person}/person)</div>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="secondary" onclick="cancelReservation(${r.id})">Cancel Reservation</button>
+          </div>
+        </div>
+      `).join("") : "<p>No reservations found.</p>";
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function cancelReservation(id) {
+    try {
+      await apiFetch(`/reservations/${id}?user_id=${personId()}`, { method: "DELETE" });
+      toast("Reservation cancelled");
+      loadReservations();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function loadOwnerRestaurants() {
+    try {
+      const list = await apiFetch(`/owners/${personId()}/restaurants`);
+      document.getElementById("ownerRestList").innerHTML = list.map(r => `
+        <div class="card">
+          <div>
+            <h3>${r.name} (ID: ${r.id})</h3>
+            <div class="meta">
+              <div>${r.food_type} • ₹${r.avg_cost}/person • Seats: ${r.seating_capacity}</div>
+              <div>${r.cuisines}</div>
+              <div>Hours: ${r.timings}</div>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="secondary" onclick="deleteRestaurant(${r.id})">Delete Restaurant</button>
+          </div>
+        </div>
+      `).join("");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function deleteRestaurant(id) {
+    try {
+      await apiFetch(`/restaurants/${id}?owner_id=${personId()}`, { method: "DELETE" });
+      toast("Restaurant deleted");
+      loadOwnerRestaurants();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function loadOwnerStats() {
+    try {
+      const s = await apiFetch(`/stats?owner_id=${personId()}`);
+      document.getElementById("statsSummary").innerHTML = `
+        <div class="stat-box"><h4>Restaurants</h4><p>${s.restaurants}</p></div>
+        <div class="stat-box"><h4>Total Bookings</h4><p>${s.total_reservations}</p></div>
+        <div class="stat-box"><h4>Upcoming</h4><p>${s.upcoming_reservations}</p></div>
+        <div class="stat-box"><h4>Total Guests</h4><p>${s.total_guests}</p></div>
+        <div class="stat-box"><h4>Expected Revenue</h4><p>₹${s.expected_revenue}</p></div>
+        <div class="stat-box"><h4>Bookmarks</h4><p>${s.total_bookmarks}</p></div>
+      `;
+      document.getElementById("statsBreakdown").innerHTML = s.per_restaurant.map(r => `
+        <div class="card">
+          <h3>${r.name}</h3>
+          <div class="meta">
+            <div>Reservations: <strong>${r.reservations}</strong></div>
+            <div>Guests: <strong>${r.guests}</strong></div>
+            <div>Expected Revenue: <strong>₹${r.expected_revenue}</strong></div>
+          </div>
+        </div>
+      `).join("");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function openSignupModal() { document.getElementById("signupModal").style.display = "flex"; }
+  function openAddRestModal() { document.getElementById("addRestModal").style.display = "flex"; }
+  function closeModals() {
+    document.querySelectorAll(".modal-backdrop").forEach(m => m.style.display = "none");
+  }
+
+  async function submitSignup() {
+    try {
+      const res = await apiFetch("/signup", {
+        method: "POST",
+        body: JSON.stringify({
+          role: document.getElementById("suRole").value,
+          name: document.getElementById("suName").value,
+          email: document.getElementById("suEmail").value,
+          phone: document.getElementById("suPhone").value
+        })
+      });
+      closeModals();
+      document.getElementById("roleSelect").value = res.role;
+      document.getElementById("idInput").value = res.id;
+      switchRole();
+      toast(`Signed up! Your ${res.role} ID is ${res.id}`);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function submitAddRestaurant() {
+    try {
+      await apiFetch("/restaurants", {
+        method: "POST",
+        body: JSON.stringify({
+          owner_id: personId(),
+          name: document.getElementById("arName").value,
+          distance_km: parseFloat(document.getElementById("arDist").value),
+          avg_cost: parseInt(document.getElementById("arCost").value, 10),
+          food_type: document.getElementById("arVeg").value,
+          cuisines: document.getElementById("arCuisines").value,
+          timings: document.getElementById("arTimings").value,
+          seating_capacity: parseInt(document.getElementById("arCap").value, 10)
+        })
+      });
+      closeModals();
+      toast("Restaurant added!");
+      loadOwnerRestaurants();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  loadRestaurants();
+</script>
+</body>
+</html>
