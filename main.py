@@ -202,15 +202,21 @@ def save_data(path, data):
 
 
 def load_data(path, starter):
-    """Load data from `path`. If the file doesn't exist yet, initialize it with
-    a shallow copy of `starter` so the constant starter list stays unmodified."""
+    """Read a list from a JSON file. If missing or damaged, recreate it from `starter`."""
     if not os.path.exists(path):
         starting_list = [dict(item) for item in starter]
         save_data(path, starting_list)
         return starting_list
-    with open(path, "r", encoding="utf-8") as file:
-        return json.load(file)
-
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            data = json.load(file)
+            if not isinstance(data, list):
+                raise ValueError("Expected a JSON list")
+            return data
+    except (json.JSONDecodeError, OSError, ValueError):
+        starting_list = [dict(item) for item in starter]
+        save_data(path, starting_list)
+        return starting_list
 
 # Load all five datasets into memory once at startup; mutations write back to disk immediately
 owners = load_data(OWNERS_FILE, STARTER_OWNERS)
