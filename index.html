@@ -212,7 +212,10 @@
       <select id="arVeg"><option value="Pure Veg">Pure Veg</option><option value="Veg & Non-Veg">Veg & Non-Veg</option></select>
     </div>
     <div class="form-group"><label>Cuisines</label><input type="text" id="arCuisines" placeholder="North Indian, Chinese" /></div>
-    <div class="form-group"><label>Timings</label><input type="text" id="arTimings" value="11:00 AM - 11:00 PM" /></div>
+    <div class="form-group">
+      <label>Timings (HH:MM AM/PM - HH:MM AM/PM or Open 24 Hrs)</label>
+      <input type="text" id="arTimings" value="11:00 AM - 11:00 PM" placeholder="11:00 AM - 11:00 PM" />
+    </div>
     <div class="form-group"><label>Seating Capacity</label><input type="number" id="arCap" value="40" /></div>
     <div class="actions">
       <button class="secondary" onclick="closeModals()">Cancel</button>
@@ -224,7 +227,11 @@
 <div id="toast" class="toast"></div>
 
 <script>
-  const API = "http://127.0.0.1:8000";
+  // Automatically target the active FastAPI origin when served via HTTP,
+  // or fall back to http://127.0.0.1:8000 when opened directly via file://
+  const API = window.location.origin.startsWith("http")
+    ? window.location.origin
+    : "http://127.0.0.1:8000";
   let currentTab = "explore";
 
   function role() { return document.getElementById("roleSelect").value; }

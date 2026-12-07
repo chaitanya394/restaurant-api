@@ -1,6 +1,6 @@
 """
-check_restaurants.py  -  runs the whole test checklist against a RUNNING Restaurant API
-========================================================================================
+test_file.py  -  runs the whole test checklist against a RUNNING Restaurant API
+================================================================================
 You do NOT need to understand every line of this file. It does by machine what
 the checklist asks you to do by hand in /docs: send a request, and compare the
 status code (and sometimes the reply) with what we expect.
@@ -10,13 +10,13 @@ HOW TO USE IT
        bookmarks.json and reservations.json (the script needs a CLEAN start),
        then start the server again:
             uvicorn main:app
-    2. In a second terminal (once):   pip install requests
-    3. Run:                           python check_restaurants.py
-       To test a server on another port:  python check_restaurants.py http://127.0.0.1:8010
+    2. In a second terminal (once):   pip install -r requirements.txt
+    3. Run:                           python test_file.py
+       To test a server on another port:  python test_file.py http://127.0.0.1:8010
     4. Every line says PASS or FAIL. To run it again, repeat from step 1.
 
 The restart test cannot be automated here. Do it by hand at the end:
-stop the server, start it again, and call GET /restaurants and GET /users/1/reservations.
+stop the server, start it again, and call GET /restaurants and GET /users/2/reservations.
 """
 import sys
 from datetime import date, timedelta
@@ -226,10 +226,16 @@ check("DELETE reservation 1 in time -> 204 (cancellation #1)",
       delete("/reservations/1?user_id=1&now=" + now_start, USER), 204)
 
 # User 1 books & cancels 2 more times to reach 3 cancellations
-post("/reservations?now=" + now_start, dict(booking1, visit_date=day2), USER)
-check("cancellation #2 for user 1 -> 204", delete("/reservations/3?user_id=1&now=" + now_start, USER), 204)
-post("/reservations?now=" + now_start, dict(booking1, visit_date=day3), USER)
-check("cancellation #3 for user 1 -> 204", delete("/reservations/3?user_id=1&now=" + now_start, USER), 204)
+r2 = post("/reservations?now=" + now_start, dict(booking1, visit_date=day2), USER)
+check("booking #2 for user 1 -> 201", r2, 201)
+check("cancellation #2 for user 1 -> 204",
+      delete(f"/reservations/{r2.json()['id']}?user_id=1&now=" + now_start, USER), 204)
+
+r3 = post("/reservations?now=" + now_start, dict(booking1, visit_date=day3), USER)
+check("booking #3 for user 1 -> 201", r3, 201)
+check("cancellation #3 for user 1 -> 204",
+      delete(f"/reservations/{r3.json()['id']}?user_id=1&now=" + now_start, USER), 204)
+
 check("user 1 now has 3 cancellations", get("/users/1", USER), 200, lambda d: d["cancellations"] == 3)
 check("user 1 blocked from 4th booking -> 409",
       post("/reservations?now=" + now_start, dict(booking1, visit_date=day4), USER), 409)

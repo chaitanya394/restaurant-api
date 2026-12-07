@@ -10,13 +10,14 @@ WHAT THIS PROGRAM IS
       * business RULES:               one booking at a time, a 1-hour cancel cut-off,
                                       opening hours, free seats, cancellation limit ...
       * data that SURVIVES a restart: five JSON files, no database
-    Uses: dictionaries, lists, loops, functions, API endpoints, Pydantic models, 
+    Uses: dictionaries, lists, loops, functions, API endpoints, Pydantic models,
     status codes, file handling and exception handling.
 
 HOW TO RUN IT
-    1. Install once:      pip install "fastapi==0.115.6" "uvicorn==0.34.0"
+    1. Install once:      pip install -r requirements.txt
     2. Start the server:  uvicorn main:app --reload
-    3. Open:              http://127.0.0.1:8000/docs
+    3. Open Web UI:       http://127.0.0.1:8000/
+       Open API Docs:     http://127.0.0.1:8000/docs
     4. The first start creates owners.json, users.json, restaurants.json,
        bookmarks.json and reservations.json next to this file. To start again
        from scratch: stop the server, delete the five files, start the server.
@@ -54,22 +55,31 @@ TESTING HELP
     current date and time, so that the "last 60 minutes" rule, upcoming and
     past reservations can be tested without waiting.
 """
+
+# Standard library imports for JSON storage, file paths, date/time math, and type hints
 import json
 import os
 from datetime import date, datetime, timedelta
 from typing import Literal
 
+# FastAPI framework imports for routing, headers, error responses, CORS, and serving index.html
 from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+
+# Pydantic imports for automatic request/response validation
 from pydantic import BaseModel, Field
 
+# Initialize the FastAPI application with metadata shown in /docs
 app = FastAPI(
     title="Restaurant Reservation API",
     description="A complete example project: owners, users, restaurants, bookmarks, "
                 "reservations, two roles, rules and data saved in JSON files.",
     version="1.0",
 )
-from fastapi.middleware.cors import CORSMiddleware
 
+# Enable Cross-Origin Resource Sharing (CORS) so index.html can call the API
+# even when opened directly as a local file or from another port.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -80,31 +90,33 @@ app.add_middleware(
 
 # =====================================================================
 # SECTION 1 - SETTINGS
-# Rules that may change live in ONE place, as named constants.
-# To change a rule, edit one line, not ten.
+# Business rule thresholds live in ONE place as named constants.
+# To change a rule across the entire app, edit one line here.
 # =====================================================================
-MAX_ACTIVE_RESERVATIONS = 1   # upcoming reservations one user may hold at once
-CHANGE_CUTOFF_MINUTES = 60    # no change or cancel in the last N minutes before the visit
-MAX_CANCELLATIONS = 3         # a user with this many cancellations cannot book again
-SLOT_MINUTES = 90             # a reservation occupies its seats for this long
-TOP_RATED_COUNT = 5           # how many restaurants the user's home page shows
+MAX_ACTIVE_RESERVATIONS = 1   # Maximum upcoming reservations one user may hold at once
+CHANGE_CUTOFF_MINUTES = 60    # Cutoff window (in minutes) before visit when edits/cancels lock
+MAX_CANCELLATIONS = 3         # Total cancellations allowed before a user is blocked from booking
+SLOT_MINUTES = 90             # Duration (in minutes) that a reservation occupies restaurant seats
+TOP_RATED_COUNT = 5           # Number of top-rated restaurants shown on the user home feed
+
 
 # =====================================================================
 # SECTION 2 - STORAGE (file handling)
-# One JSON file per kind of data. The same two helper functions
-# (load_data and save_data) serve all five files.
+# One JSON file per entity type. The same load_data and save_data helper
+# functions manage reading and writing all five JSON files.
 # =====================================================================
 
-# RESTAURANT_DATA is an optional setting used only for testing; by default the
-# files sit next to this program, wherever the server is started from.
-DATA_FOLDER = os.environ.get("RESTAURANT_DATA", os.path.dirname(os.path.abspath(__file__)))
+# RESTAURANT_DATA env var allows tests to redirect storage; defaults to this script's folder
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_FOLDER = os.environ.get("RESTAURANT_DATA", BASE_DIR)
+
 OWNERS_FILE = os.path.join(DATA_FOLDER, "owners.json")
 USERS_FILE = os.path.join(DATA_FOLDER, "users.json")
 RESTAURANTS_FILE = os.path.join(DATA_FOLDER, "restaurants.json")
 BOOKMARKS_FILE = os.path.join(DATA_FOLDER, "bookmarks.json")
 RESERVATIONS_FILE = os.path.join(DATA_FOLDER, "reservations.json")
 
-# What the system contains on the very first start.
+# Default starter owners seeded on first startup
 STARTER_OWNERS = [
     {"id": 1, "name": "Suresh Babu", "email": "suresh.babu@example.com"},
     {"id": 2, "name": "Lakshmi Menon", "email": "lakshmi.menon@example.com"},
@@ -112,6 +124,8 @@ STARTER_OWNERS = [
     {"id": 4, "name": "Deepa Krishnan", "email": "deepa.krishnan@example.com"},
     {"id": 5, "name": "Harish Gowda", "email": "harish.gowda@example.com"},
 ]
+
+# Default starter diners seeded on first startup (each starts with 0 cancellations)
 STARTER_USERS = [
     {"id": 1, "name": "Aarav Sharma", "phone": "+91 98765 43210", "email": "aarav.sharma@example.com", "cancellations": 0},
     {"id": 2, "name": "Priya Nair", "phone": "+91 98765 43211", "email": "priya.nair@example.com", "cancellations": 0},
@@ -124,9 +138,9 @@ STARTER_USERS = [
     {"id": 9, "name": "Arjun Das", "phone": "+91 98765 43218", "email": "arjun.das@example.com", "cancellations": 0},
     {"id": 10, "name": "Divya Patel", "phone": "+91 98765 43219", "email": "divya.patel@example.com", "cancellations": 0},
 ]
-# 50 restaurants near IIITB. Owners 1 to 5 own ten each (ids 1-10, 11-20, ...).
-# avg_cost is rupees per person (a whole number); timings is "HH:MM AM - HH:MM PM"
-# or "Open 24 Hrs".
+
+# 50 starter restaurants near IIITB. Owners 1..5 own 10 restaurants each (IDs 1-10, 11-20, etc.).
+# avg_cost is in INR per person; timings is either "HH:MM AM - HH:MM PM" or "Open 24 Hrs".
 STARTER_RESTAURANTS = [
     {"id": 1, "owner_id": 1, "name": "Aahaar Veg", "rating": 4.2, "review_count": 1166, "distance_km": 0.2, "avg_cost": 175, "food_type": "Pure Veg", "cuisines": "South Indian, North Indian, Fast Food, Chinese", "timings": "06:45 AM - 11:30 PM", "seating_capacity": 45, "online_menu": "Available (Magicpin)", "offers": "15% cashback on Magicpin vouchers"},
     {"id": 2, "owner_id": 1, "name": "Indian Grill House", "rating": 3.9, "review_count": 5700, "distance_km": 0.3, "avg_cost": 600, "food_type": "Veg & Non-Veg", "cuisines": "BBQ, North Indian, Mughlai, Chinese", "timings": "12:00 PM - 11:00 PM", "seating_capacity": 90, "online_menu": "Available (Zomato)", "offers": "15% off on Zomato Gold table booking"},
@@ -179,38 +193,26 @@ STARTER_RESTAURANTS = [
     {"id": 49, "owner_id": 5, "name": "Little Italy Kitchen", "rating": 4.3, "review_count": 2400, "distance_km": 1.9, "avg_cost": 500, "food_type": "Pure Veg", "cuisines": "Italian, Gourmet Wood-fired Pizza, Pasta", "timings": "12:00 PM - 11:00 PM", "seating_capacity": 60, "online_menu": "Available (Swiggy)", "offers": "Gourmet pizza discount deals"},
     {"id": 50, "owner_id": 5, "name": "Fruitoholic", "rating": 4.4, "review_count": 950, "distance_km": 1.95, "avg_cost": 125, "food_type": "Pure Veg", "cuisines": "Fresh Juices, Fruit Bowls, Smoothies, Salads", "timings": "07:00 AM - 11:00 PM", "seating_capacity": 15, "online_menu": "Available (Swiggy)", "offers": "Healthy combo subscription cards"},
 ]
-# A bookmark looks like this:
-#   {"id": 1, "user_id": 3, "restaurant_id": 7, "saved_on": "2026-11-07"}
-# A reservation looks like this (date and time are saved as text; the cost is
-# COPIED into the reservation, so a later price change does not alter it):
-#   {"id": 1, "user_id": 3, "restaurant_id": 7, "visit_date": "2026-11-20",
-#    "visit_time": "19:30", "members": 4, "cuisine_preference": "Biryani",
-#    "cost_per_person": 350, "estimated_cost": 1400}
 
 
 def save_data(path, data):
-    """Write a whole list into a JSON file (replacing what was there)."""
+    """Persist an in-memory Python list to disk as formatted UTF-8 JSON."""
     with open(path, "w", encoding="utf-8") as file:
         json.dump(data, file, indent=2, ensure_ascii=False)
 
 
 def load_data(path, starter):
-    """Read a list from a JSON file. If the file does not exist yet, create it
-    from `starter` (a copy, so that the starter list itself never changes)."""
+    """Load data from `path`. If the file doesn't exist yet, initialize it with
+    a shallow copy of `starter` so the constant starter list stays unmodified."""
     if not os.path.exists(path):
-        starting_list = []
-        for item in starter:
-            starting_list.append(dict(item))
+        starting_list = [dict(item) for item in starter]
         save_data(path, starting_list)
         return starting_list
-    # EXCEPTION HANDLING (a later class): if the file is damaged, json.load
-    # crashes here. A try/except around this block is where you will handle it.
     with open(path, "r", encoding="utf-8") as file:
         return json.load(file)
 
 
-# Load everything ONCE when the server starts. From now on these five lists
-# are the working copy; every change is also saved to its file.
+# Load all five datasets into memory once at startup; mutations write back to disk immediately
 owners = load_data(OWNERS_FILE, STARTER_OWNERS)
 users = load_data(USERS_FILE, STARTER_USERS)
 restaurants = load_data(RESTAURANTS_FILE, STARTER_RESTAURANTS)
@@ -220,17 +222,17 @@ reservations = load_data(RESERVATIONS_FILE, [])
 
 # =====================================================================
 # SECTION 3 - MODELS (Pydantic)
-# "In" models describe what a caller SENDS. "Out" models describe what we
-# send BACK. FastAPI checks both automatically.
+# "*In" schemas validate incoming JSON request bodies.
+# "*Out" schemas shape and filter outgoing JSON responses.
 # =====================================================================
-EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"                     # something@something.something
-TIME_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"                       # 24-hour "HH:MM"
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"                     # Basic user@domain.tld check
+TIME_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"                       # 24-hour clock "HH:MM" (00:00..23:59)
 TIMINGS_PATTERN = (r"^(Open 24 Hrs|(0[1-9]|1[0-2]):[0-5]\d (AM|PM) - "
-                   r"(0[1-9]|1[0-2]):[0-5]\d (AM|PM))$")          # "06:45 AM - 11:30 PM"
+                   r"(0[1-9]|1[0-2]):[0-5]\d (AM|PM))$")          # e.g., "06:45 AM - 11:30 PM"
 
 
 class SignupIn(BaseModel):
-    """What a new user or owner sends to sign up. Name and e-mail are mandatory."""
+    """Payload required to register a new diner ('user') or manager ('owner')."""
     role: Literal["user", "owner"] = Field(examples=["user"])
     name: str = Field(min_length=2, max_length=60, examples=["Meera Nair"])
     email: str = Field(pattern=EMAIL_PATTERN, examples=["meera@example.com"])
@@ -238,7 +240,7 @@ class SignupIn(BaseModel):
 
 
 class PersonOut(BaseModel):
-    """Who signed up or logged in."""
+    """Returned after successful sign-up or login."""
     id: int
     role: str
     name: str
@@ -246,6 +248,7 @@ class PersonOut(BaseModel):
 
 
 class UserOut(BaseModel):
+    """Public profile representation of a diner."""
     id: int
     name: str
     phone: str
@@ -254,13 +257,14 @@ class UserOut(BaseModel):
 
 
 class OwnerOut(BaseModel):
+    """Public profile representation of a restaurant owner."""
     id: int
     name: str
     email: str
 
 
 class RestaurantIn(BaseModel):
-    """What an owner sends to add a restaurant (rating and review count start at 0)."""
+    """Payload required when an owner creates a new restaurant listing."""
     owner_id: int = Field(gt=0, examples=[1])
     name: str = Field(min_length=1, max_length=100, examples=["Spice Garden"])
     distance_km: float = Field(ge=0, le=50, examples=[0.8])
@@ -274,7 +278,7 @@ class RestaurantIn(BaseModel):
 
 
 class RestaurantUpdate(BaseModel):
-    """What an owner may send to change SOME fields of his restaurant (PATCH)."""
+    """Partial update payload (PATCH) for modifying an existing restaurant."""
     name: str | None = Field(default=None, min_length=1, max_length=100)
     distance_km: float | None = Field(default=None, ge=0, le=50)
     avg_cost: int | None = Field(default=None, gt=0, le=10000)
@@ -287,6 +291,7 @@ class RestaurantUpdate(BaseModel):
 
 
 class RestaurantOut(BaseModel):
+    """Complete restaurant record returned by search and detail endpoints."""
     id: int
     owner_id: int
     name: str
@@ -303,13 +308,13 @@ class RestaurantOut(BaseModel):
 
 
 class BookmarkIn(BaseModel):
-    """What a user sends to bookmark a restaurant."""
+    """Payload to save a restaurant to a user's bookmarks."""
     user_id: int = Field(gt=0, examples=[1])
     restaurant_id: int = Field(gt=0, examples=[1])
 
 
 class BookmarkOut(BaseModel):
-    """A bookmark. restaurant_name is looked up, not stored."""
+    """Bookmark response enriched dynamically with `restaurant_name`."""
     id: int
     user_id: int
     restaurant_id: int
@@ -318,7 +323,7 @@ class BookmarkOut(BaseModel):
 
 
 class ReservationIn(BaseModel):
-    """What a user sends to reserve a table."""
+    """Payload to book a table at a restaurant."""
     user_id: int = Field(gt=0, examples=[1])
     restaurant_id: int = Field(gt=0, examples=[1])
     visit_date: date = Field(examples=["2026-12-05"])
@@ -328,7 +333,7 @@ class ReservationIn(BaseModel):
 
 
 class ReservationUpdate(BaseModel):
-    """What a user may send to change SOME fields of a reservation (PATCH)."""
+    """Partial update payload (PATCH) for modifying an existing reservation."""
     visit_date: date | None = None
     visit_time: str | None = Field(default=None, pattern=TIME_PATTERN)
     members: int | None = Field(default=None, ge=1, le=50)
@@ -336,6 +341,7 @@ class ReservationUpdate(BaseModel):
 
 
 class ReservationOut(BaseModel):
+    """Stored reservation record with locked-in per-person and total cost."""
     id: int
     user_id: int
     restaurant_id: int
@@ -349,11 +355,11 @@ class ReservationOut(BaseModel):
 
 # =====================================================================
 # SECTION 4 - HELPER FUNCTIONS
-# Small functions that the endpoints share. Writing each idea ONCE keeps
-# the endpoints short and the rules consistent.
+# Shared lookup, time-calculation, and business-rule validators used
+# across multiple endpoints to avoid duplicating logic.
 # =====================================================================
 def check_role(x_role, allowed):
-    """Stop the request unless the X-Role header is one of the `allowed` roles."""
+    """Verify the X-Role header is valid (401) and authorized for the route (403)."""
     if x_role not in ("owner", "user"):
         raise HTTPException(status_code=401,
                             detail="Send the header X-Role with the value owner or user")
@@ -363,7 +369,7 @@ def check_role(x_role, allowed):
 
 
 def find_owner(owner_id):
-    """Return the owner with this id, or stop with 404."""
+    """Look up an owner by ID or raise 404."""
     for owner in owners:
         if owner["id"] == owner_id:
             return owner
@@ -371,7 +377,7 @@ def find_owner(owner_id):
 
 
 def find_user(user_id):
-    """Return the user with this id, or stop with 404."""
+    """Look up a user by ID or raise 404."""
     for user in users:
         if user["id"] == user_id:
             return user
@@ -379,7 +385,7 @@ def find_user(user_id):
 
 
 def find_restaurant(restaurant_id):
-    """Return the restaurant with this id, or stop with 404."""
+    """Look up a restaurant by ID or raise 404."""
     for restaurant in restaurants:
         if restaurant["id"] == restaurant_id:
             return restaurant
@@ -387,7 +393,7 @@ def find_restaurant(restaurant_id):
 
 
 def find_bookmark(bookmark_id):
-    """Return the bookmark with this id, or stop with 404."""
+    """Look up a bookmark by ID or raise 404."""
     for bookmark in bookmarks:
         if bookmark["id"] == bookmark_id:
             return bookmark
@@ -395,7 +401,7 @@ def find_bookmark(bookmark_id):
 
 
 def find_reservation(reservation_id):
-    """Return the reservation with this id, or stop with 404."""
+    """Look up a reservation by ID or raise 404."""
     for reservation in reservations:
         if reservation["id"] == reservation_id:
             return reservation
@@ -403,51 +409,51 @@ def find_reservation(reservation_id):
 
 
 def next_id(items):
-    """The next free id for a list of dictionaries: highest id + 1."""
+    """Generate the next sequential integer ID (max existing ID + 1)."""
     return max([item["id"] for item in items], default=0) + 1
 
 
 def pick_now(now):
-    """The current date and time, unless the caller asked us to pretend it is another moment."""
+    """Return the simulated `now` timestamp if provided, otherwise real current local time."""
     if now is None:
         return datetime.now().replace(second=0, microsecond=0)
-    return now.replace(tzinfo=None)          # ignore any time zone, so that comparing is safe
+    return now.replace(tzinfo=None)  # Strip timezone info for consistent naive comparison
 
 
 def visit_datetime(date_text, time_text):
-    """Turn "2026-12-05" and "19:30" into one datetime."""
+    """Combine 'YYYY-MM-DD' and 'HH:MM' strings into a Python datetime object."""
     return datetime.fromisoformat(date_text + "T" + time_text)
 
 
 def reservation_datetime(reservation):
-    """The visit moment of a stored reservation."""
+    """Extract the scheduled visit datetime from a reservation dictionary."""
     return visit_datetime(reservation["visit_date"], reservation["visit_time"])
 
 
 def is_upcoming(reservation, now):
-    """True while the visit has not happened yet."""
+    """Return True if the reservation's visit time is at or after `now`."""
     return reservation_datetime(reservation) >= now
 
 
 def minutes_of_day(time_text):
-    """"19:30" -> 1170 (minutes since midnight)."""
+    """Convert 24-hour 'HH:MM' text into total minutes elapsed since midnight (0..1439)."""
     hour, minute = time_text.split(":")
     return int(hour) * 60 + int(minute)
 
 
 def clock_to_minutes(text):
-    """"06:45 AM" -> 405, "12:00 PM" -> 720, "12:30 AM" -> 30."""
+    """Convert 12-hour 'HH:MM AM/PM' text into minutes elapsed since midnight."""
     clock, half = text.split(" ")
     hour, minute = clock.split(":")
-    hour = int(hour) % 12                    # 12 AM and 12 PM both start from 0 ...
+    hour = int(hour) % 12  # Normalize 12 AM -> 0 and 12 PM -> 0 before adding 12 for PM
     if half == "PM":
-        hour = hour + 12                     # ... and PM adds 12 hours
+        hour = hour + 12
     return hour * 60 + int(minute)
 
 
 def is_open_at(restaurant, minutes):
-    """Is the restaurant open at this minute of the day? Handles "Open 24 Hrs"
-    and closing times after midnight (like 12:00 PM - 01:00 AM)."""
+    """Check whether `minutes` falls inside the restaurant's operating window,
+    including 'Open 24 Hrs' and schedules extending past midnight (e.g., 01:00 AM)."""
     if restaurant["timings"] == "Open 24 Hrs":
         return True
     parts = restaurant["timings"].split(" - ")
@@ -455,11 +461,11 @@ def is_open_at(restaurant, minutes):
     closes = clock_to_minutes(parts[1])
     if opens < closes:
         return opens <= minutes < closes
-    return minutes >= opens or minutes < closes   # the opening hours cross midnight
+    return minutes >= opens or minutes < closes  # Overnight schedule crossing midnight
 
 
 def upcoming_reservations_of_user(user_id, now):
-    """How many upcoming reservations this user holds."""
+    """Count how many active upcoming reservations a specific user currently holds."""
     count = 0
     for reservation in reservations:
         if reservation["user_id"] == user_id and is_upcoming(reservation, now):
@@ -468,7 +474,7 @@ def upcoming_reservations_of_user(user_id, now):
 
 
 def upcoming_reservations_of_restaurant(restaurant_id, now):
-    """How many upcoming reservations this restaurant has."""
+    """Count how many active upcoming reservations exist at a specific restaurant."""
     count = 0
     for reservation in reservations:
         if reservation["restaurant_id"] == restaurant_id and is_upcoming(reservation, now):
@@ -477,9 +483,9 @@ def upcoming_reservations_of_restaurant(restaurant_id, now):
 
 
 def seats_taken(restaurant_id, date_text, minutes, skip_id=None):
-    """Seats used at this restaurant on this date by reservations that overlap the
-    given minute (closer than SLOT_MINUTES). `skip_id` leaves one reservation out,
-    so that a reservation being changed does not compete with itself."""
+    """Calculate total seats occupied at `restaurant_id` on `date_text` within
+    +/- SLOT_MINUTES (90 mins) of `minutes`. `skip_id` excludes a reservation
+    being edited so it doesn't block its own seat allocation."""
     taken = 0
     for reservation in reservations:
         if reservation["id"] == skip_id:
@@ -493,8 +499,11 @@ def seats_taken(restaurant_id, date_text, minutes, skip_id=None):
 
 
 def check_visit_rules(restaurant, date_text, time_text, members, cuisine, now, skip_id=None):
-    """The booking rules shared by 'make' and 'change' a reservation.
-    Checked in this order; the FIRST one that fails stops the request."""
+    """Validate booking constraints shared by POST and PATCH /reservations:
+    1) Visit must not be in the past (400)
+    2) Restaurant must be open at that hour (409)
+    3) Requested cuisine must be served unless 'any' (409)
+    4) Enough unreserved seats must remain in the 90-minute window (409)"""
     if visit_datetime(date_text, time_text) < now:
         raise HTTPException(status_code=400, detail="The visit time is in the past")
     minutes = minutes_of_day(time_text)
@@ -512,7 +521,7 @@ def check_visit_rules(restaurant, date_text, time_text, members, cuisine, now, s
 
 
 def check_not_too_late(reservation, now):
-    """Changing or cancelling is refused in the last CHANGE_CUTOFF_MINUTES before the visit."""
+    """Enforce the 60-minute lock window before visit time for edits and cancellations."""
     time_left = reservation_datetime(reservation) - now
     if time_left < timedelta(minutes=CHANGE_CUTOFF_MINUTES):
         raise HTTPException(status_code=409,
@@ -521,26 +530,26 @@ def check_not_too_late(reservation, now):
 
 
 def check_own_reservation(reservation, user_id):
-    """A user may only touch his own reservations."""
+    """Ensure a user can only modify or cancel their own reservation (403 otherwise)."""
     if reservation["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="This reservation belongs to another user")
 
 
 def check_own_restaurant(restaurant, owner_id):
-    """An owner may only touch his own restaurants."""
+    """Ensure an owner can only modify, inspect bookings for, or delete their own restaurant."""
     if restaurant["owner_id"] != owner_id:
         raise HTTPException(status_code=403, detail="This restaurant belongs to another owner")
 
 
 def bookmark_view(bookmark):
-    """A bookmark plus the restaurant's name (the stored bookmark is unchanged)."""
+    """Attach the restaurant's current name dynamically when returning a bookmark."""
     view = dict(bookmark)
     view["restaurant_name"] = find_restaurant(bookmark["restaurant_id"])["name"]
     return view
 
 
+# Sort-key extractors for /restaurants query sorting
 def rating_key(restaurant):
-    """Sort key: best rating first (used with reverse=True); ties keep the id order."""
     return restaurant["rating"]
 
 
@@ -554,21 +563,31 @@ def distance_key(restaurant):
 
 # =====================================================================
 # SECTION 5 - ENDPOINTS
-# Each endpoint: (1) check the role, (2) check the rules, (3) change the
-# data, (4) SAVE, (5) reply.
+# Standard flow: (1) check role -> (2) validate rules -> (3) mutate
+# in-memory list -> (4) persist to JSON file -> (5) return response.
 # =====================================================================
 
-# ---------- health (no role needed) ----------
+# ---------- frontend & health (no role needed) ----------
+@app.get("/", include_in_schema=False)
+def serve_frontend():
+    """Serve index.html at the root URL so the web UI works out of the box."""
+    index_path = os.path.join(BASE_DIR, "index.html")
+    if os.path.exists(index_path):
+        return FileResponse(index_path)
+    return {"message": "DineFinder API is running. Visit /docs for API documentation."}
+
+
 @app.get("/health", tags=["system"], summary="Is the server alive?")
 def health():
+    """Simple health-check endpoint."""
     return {"status": "ok"}
 
 
 # ---------- sign-up, login, home ----------
-# Signing up and looking at restaurants need no role: anyone may do them.
 @app.post("/signup", status_code=201, response_model=PersonOut, tags=["account"],
           summary="Sign up as a user or an owner (no role needed)")
 def signup(body: SignupIn):
+    """Register a new user or owner; rejects duplicate emails per role and duplicate phones."""
     email = body.email.lower()
     if body.role == "owner":
         for owner in owners:
@@ -593,11 +612,9 @@ def signup(body: SignupIn):
 @app.get("/login", response_model=PersonOut, tags=["account"],
          summary="Log in with your e-mail (owner or user)")
 def login(email: str, x_role: str | None = Header(default=None)):
+    """Look up an existing account by email within the role specified in X-Role."""
     check_role(x_role, ["owner", "user"])
-    if x_role == "owner":
-        people = owners
-    else:
-        people = users
+    people = owners if x_role == "owner" else users
     for person in people:
         if person["email"] == email.lower():
             return {"id": person["id"], "role": x_role, "name": person["name"], "email": person["email"]}
@@ -606,14 +623,12 @@ def login(email: str, x_role: str | None = Header(default=None)):
 
 @app.get("/home", tags=["account"], summary="Home page, different for each role (owner or user)")
 def home(person_id: int, now: datetime | None = None, x_role: str | None = Header(default=None)):
+    """Return a personalized dashboard summary tailored to either a diner or an owner."""
     check_role(x_role, ["owner", "user"])
     current = pick_now(now)
     if x_role == "user":
         user = find_user(person_id)
-        saved = 0
-        for bookmark in bookmarks:
-            if bookmark["user_id"] == person_id:
-                saved = saved + 1
+        saved = sum(1 for b in bookmarks if b["user_id"] == person_id)
         next_visit = None
         for reservation in reservations:
             if reservation["user_id"] == person_id and is_upcoming(reservation, current):
@@ -621,6 +636,7 @@ def home(person_id: int, now: datetime | None = None, x_role: str | None = Heade
         top = sorted(restaurants, key=rating_key, reverse=True)[:TOP_RATED_COUNT]
         return {"role": "user", "welcome": "Welcome, " + user["name"],
                 "bookmarks": saved, "upcoming_reservation": next_visit, "top_rated": top}
+
     owner = find_owner(person_id)
     mine = []
     upcoming = 0
@@ -641,6 +657,7 @@ def list_restaurants(name: str | None = None, cuisine: str | None = None,
                      max_distance: float | None = None,
                      sort_by: Literal["rating", "cost", "distance"] | None = None,
                      limit: int = Query(default=10, ge=1, le=100)):
+    """Filter, sort, and limit the list of restaurants based on optional query parameters."""
     result = []
     for restaurant in restaurants:
         if name is not None and name.lower() not in restaurant["name"].lower():
@@ -656,6 +673,7 @@ def list_restaurants(name: str | None = None, cuisine: str | None = None,
         if max_distance is not None and restaurant["distance_km"] > max_distance:
             continue
         result.append(restaurant)
+
     if sort_by == "rating":
         result = sorted(result, key=rating_key, reverse=True)
     elif sort_by == "cost":
@@ -668,14 +686,16 @@ def list_restaurants(name: str | None = None, cuisine: str | None = None,
 @app.get("/restaurants/{restaurant_id}", response_model=RestaurantOut, tags=["restaurants"],
          summary="All details of one restaurant (no role needed)")
 def get_restaurant(restaurant_id: int):
+    """Fetch full details for a single restaurant by its ID."""
     return find_restaurant(restaurant_id)
 
 
 @app.post("/restaurants", status_code=201, response_model=RestaurantOut, tags=["restaurants"],
           summary="Add a restaurant (owner)")
 def add_restaurant(body: RestaurantIn, x_role: str | None = Header(default=None)):
+    """Create a new restaurant owned by `body.owner_id` (enforces unique restaurant names)."""
     check_role(x_role, ["owner"])
-    find_owner(body.owner_id)                           # 404 if unknown
+    find_owner(body.owner_id)
     for restaurant in restaurants:
         if restaurant["name"].lower() == body.name.lower():
             raise HTTPException(status_code=409, detail="A restaurant with this name already exists")
@@ -694,10 +714,11 @@ def add_restaurant(body: RestaurantIn, x_role: str | None = Header(default=None)
            summary="Change some fields of your restaurant (owner)")
 def update_restaurant(restaurant_id: int, body: RestaurantUpdate, owner_id: int,
                       x_role: str | None = Header(default=None)):
+    """Partially update a restaurant owned by `owner_id`."""
     check_role(x_role, ["owner"])
     restaurant = find_restaurant(restaurant_id)
     check_own_restaurant(restaurant, owner_id)
-    changes = body.model_dump(exclude_none=True)        # only the fields that were sent, datatype of changes is dict
+    changes = body.model_dump(exclude_none=True)  # Only apply fields explicitly provided in request
     if "name" in changes:
         for other in restaurants:
             if other["id"] != restaurant_id and other["name"].lower() == changes["name"].lower():
@@ -712,13 +733,14 @@ def update_restaurant(restaurant_id: int, body: RestaurantUpdate, owner_id: int,
             summary="Delete your restaurant (owner)")
 def delete_restaurant(restaurant_id: int, owner_id: int, now: datetime | None = None,
                       x_role: str | None = Header(default=None)):
+    """Delete an owner's restaurant if it has no upcoming bookings, cleaning up dependent records."""
     check_role(x_role, ["owner"])
     restaurant = find_restaurant(restaurant_id)
     check_own_restaurant(restaurant, owner_id)
     if upcoming_reservations_of_restaurant(restaurant_id, pick_now(now)) > 0:
         raise HTTPException(status_code=409, detail="This restaurant still has upcoming reservations")
     restaurants.remove(restaurant)
-    # Clean up what pointed at the restaurant: its bookmarks and its old reservations.
+    # Remove orphaned bookmarks and historical reservations referencing this restaurant
     for bookmark in list(bookmarks):
         if bookmark["restaurant_id"] == restaurant_id:
             bookmarks.remove(bookmark)
@@ -733,19 +755,17 @@ def delete_restaurant(restaurant_id: int, owner_id: int, now: datetime | None = 
 @app.get("/owners/{owner_id}/restaurants", response_model=list[RestaurantOut], tags=["owners"],
          summary="All restaurants of one owner (owner)")
 def owner_restaurants(owner_id: int, x_role: str | None = Header(default=None)):
+    """List every restaurant managed by `owner_id`."""
     check_role(x_role, ["owner"])
     find_owner(owner_id)
-    result = []
-    for restaurant in restaurants:
-        if restaurant["owner_id"] == owner_id:
-            result.append(restaurant)
-    return result
+    return [r for r in restaurants if r["owner_id"] == owner_id]
 
 
 @app.get("/restaurants/{restaurant_id}/reservations", response_model=list[ReservationOut],
          tags=["owners"], summary="Reservations at your restaurant, optional ?visit_date= (owner)")
 def restaurant_reservations(restaurant_id: int, owner_id: int, visit_date: date | None = None,
                             x_role: str | None = Header(default=None)):
+    """View bookings for a restaurant owned by `owner_id`, optionally filtered by date."""
     check_role(x_role, ["owner"])
     restaurant = find_restaurant(restaurant_id)
     check_own_restaurant(restaurant, owner_id)
@@ -763,6 +783,7 @@ def restaurant_reservations(restaurant_id: int, owner_id: int, visit_date: date 
 @app.get("/users/{user_id}", response_model=UserOut, tags=["users"],
          summary="One user (user or owner)")
 def get_user(user_id: int, x_role: str | None = Header(default=None)):
+    """Fetch profile and cancellation count for a user."""
     check_role(x_role, ["user", "owner"])
     return find_user(user_id)
 
@@ -770,6 +791,7 @@ def get_user(user_id: int, x_role: str | None = Header(default=None)):
 @app.get("/owners/{owner_id}", response_model=OwnerOut, tags=["owners"],
          summary="One owner (owner)")
 def get_owner(owner_id: int, x_role: str | None = Header(default=None)):
+    """Fetch profile details for a restaurant owner."""
     check_role(x_role, ["owner"])
     return find_owner(owner_id)
 
@@ -777,6 +799,7 @@ def get_owner(owner_id: int, x_role: str | None = Header(default=None)):
 @app.delete("/users/{user_id}", status_code=204, tags=["users"],
             summary="Delete a user account (user)")
 def delete_user(user_id: int, now: datetime | None = None, x_role: str | None = Header(default=None)):
+    """Delete a user account if they hold no active upcoming reservations."""
     check_role(x_role, ["user"])
     user = find_user(user_id)
     if upcoming_reservations_of_user(user_id, pick_now(now)) > 0:
@@ -797,9 +820,10 @@ def delete_user(user_id: int, now: datetime | None = None, x_role: str | None = 
 @app.post("/bookmarks", status_code=201, response_model=BookmarkOut, tags=["bookmarks"],
           summary="Bookmark a restaurant (user)")
 def add_bookmark(body: BookmarkIn, x_role: str | None = Header(default=None)):
+    """Save a restaurant to a user's shortlist (rejects duplicates with 409)."""
     check_role(x_role, ["user"])
-    find_user(body.user_id)                             # 404 if unknown
-    find_restaurant(body.restaurant_id)                 # 404 if unknown
+    find_user(body.user_id)
+    find_restaurant(body.restaurant_id)
     for bookmark in bookmarks:
         if bookmark["user_id"] == body.user_id and bookmark["restaurant_id"] == body.restaurant_id:
             raise HTTPException(status_code=409, detail="This restaurant is already bookmarked")
@@ -813,18 +837,16 @@ def add_bookmark(body: BookmarkIn, x_role: str | None = Header(default=None)):
 @app.get("/users/{user_id}/bookmarks", response_model=list[BookmarkOut], tags=["bookmarks"],
          summary="The bookmarks tab of one user (user)")
 def user_bookmarks(user_id: int, x_role: str | None = Header(default=None)):
+    """Return all bookmarked restaurants for `user_id`."""
     check_role(x_role, ["user"])
     find_user(user_id)
-    result = []
-    for bookmark in bookmarks:
-        if bookmark["user_id"] == user_id:
-            result.append(bookmark_view(bookmark))
-    return result
+    return [bookmark_view(b) for b in bookmarks if b["user_id"] == user_id]
 
 
 @app.delete("/bookmarks/{bookmark_id}", status_code=204, tags=["bookmarks"],
             summary="Remove a bookmark (user)")
 def delete_bookmark(bookmark_id: int, user_id: int, x_role: str | None = Header(default=None)):
+    """Remove a bookmark belonging to `user_id`."""
     check_role(x_role, ["user"])
     bookmark = find_bookmark(bookmark_id)
     if bookmark["user_id"] != user_id:
@@ -838,24 +860,30 @@ def delete_bookmark(bookmark_id: int, user_id: int, x_role: str | None = Header(
           summary="Reserve a table (user)")
 def add_reservation(body: ReservationIn, now: datetime | None = None,
                     x_role: str | None = Header(default=None)):
+    """Create a table reservation after enforcing cancellation limits, single-booking limit,
+    opening hours, cuisine match, and 90-minute seat capacity rules."""
     check_role(x_role, ["user"])
-    user = find_user(body.user_id)                      # 404 if unknown
-    restaurant = find_restaurant(body.restaurant_id)    # 404 if unknown
+    user = find_user(body.user_id)
+    restaurant = find_restaurant(body.restaurant_id)
     current = pick_now(now)
 
-    # The rules, checked in this order; the FIRST one that fails stops the request.
+    # Rule 1: Block users who have reached MAX_CANCELLATIONS (3)
     if user["cancellations"] >= MAX_CANCELLATIONS:
         raise HTTPException(status_code=409,
                             detail="Blocked: this user cancelled " + str(MAX_CANCELLATIONS)
                             + " reservations")
+    # Rule 2: Allow at most MAX_ACTIVE_RESERVATIONS (1) upcoming booking at a time
     if upcoming_reservations_of_user(body.user_id, current) >= MAX_ACTIVE_RESERVATIONS:
         raise HTTPException(status_code=409,
                             detail="Limit reached: a user may hold " + str(MAX_ACTIVE_RESERVATIONS)
                             + " upcoming reservation at a time")
+
+    # Rule 3: Verify future time, open hours, cuisine availability, and free seats
     date_text = body.visit_date.isoformat()
     check_visit_rules(restaurant, date_text, body.visit_time, body.members,
                       body.cuisine_preference, current)
 
+    # Snapshot cost_per_person so future menu price updates don't alter existing bookings
     reservation = {"id": next_id(reservations), "user_id": body.user_id,
                    "restaurant_id": body.restaurant_id, "visit_date": date_text,
                    "visit_time": body.visit_time, "members": body.members,
@@ -871,20 +899,21 @@ def add_reservation(body: ReservationIn, now: datetime | None = None,
            summary="Change the time, members or cuisine of your reservation (user)")
 def update_reservation(reservation_id: int, body: ReservationUpdate, user_id: int,
                        now: datetime | None = None, x_role: str | None = Header(default=None)):
+    """Modify date, time, party size, or cuisine if more than 60 minutes before visit."""
     check_role(x_role, ["user"])
     reservation = find_reservation(reservation_id)
     check_own_reservation(reservation, user_id)
     current = pick_now(now)
     check_not_too_late(reservation, current)
 
-    changes = body.model_dump(exclude_none=True)        # only the fields that were sent
-    date_text = reservation["visit_date"]
-    if "visit_date" in changes:
-        date_text = changes["visit_date"].isoformat()
+    changes = body.model_dump(exclude_none=True)
+    date_text = changes["visit_date"].isoformat() if "visit_date" in changes else reservation["visit_date"]
     time_text = changes.get("visit_time", reservation["visit_time"])
     members = changes.get("members", reservation["members"])
     cuisine = changes.get("cuisine_preference", reservation["cuisine_preference"])
+
     restaurant = find_restaurant(reservation["restaurant_id"])
+    # Re-validate all visit rules while excluding this reservation's own current seats
     check_visit_rules(restaurant, date_text, time_text, members, cuisine, current,
                       skip_id=reservation_id)
 
@@ -901,13 +930,15 @@ def update_reservation(reservation_id: int, body: ReservationUpdate, user_id: in
             summary="Cancel your reservation (user)")
 def cancel_reservation(reservation_id: int, user_id: int, now: datetime | None = None,
                        x_role: str | None = Header(default=None)):
+    """Cancel an upcoming reservation (if >60 mins away) and increment the user's cancellation counter."""
     check_role(x_role, ["user"])
     reservation = find_reservation(reservation_id)
     check_own_reservation(reservation, user_id)
     check_not_too_late(reservation, pick_now(now))
+
     reservations.remove(reservation)
     user = find_user(user_id)
-    user["cancellations"] = user["cancellations"] + 1   # every cancellation counts
+    user["cancellations"] = user["cancellations"] + 1
     save_data(RESERVATIONS_FILE, reservations)
     save_data(USERS_FILE, users)
 
@@ -916,6 +947,7 @@ def cancel_reservation(reservation_id: int, user_id: int, now: datetime | None =
          summary="Reservations of one user, optional ?status=upcoming or past (user)")
 def user_reservations(user_id: int, status: Literal["upcoming", "past"] | None = None,
                       now: datetime | None = None, x_role: str | None = Header(default=None)):
+    """List all reservations for `user_id`, optionally filtered by 'upcoming' or 'past'."""
     check_role(x_role, ["user"])
     find_user(user_id)
     current = pick_now(now)
@@ -936,13 +968,11 @@ def user_reservations(user_id: int, status: Literal["upcoming", "past"] | None =
          summary="Booking summary: restaurant, time, members, cost (user or owner)")
 def reservation_summary(reservation_id: int, now: datetime | None = None,
                         x_role: str | None = Header(default=None)):
+    """Return a human-readable summary of a booking including restaurant name and upcoming/past state."""
     check_role(x_role, ["user", "owner"])
     reservation = find_reservation(reservation_id)
     restaurant = find_restaurant(reservation["restaurant_id"])
-    if is_upcoming(reservation, pick_now(now)):
-        state = "upcoming"
-    else:
-        state = "past"
+    state = "upcoming" if is_upcoming(reservation, pick_now(now)) else "past"
     return {"reservation_id": reservation["id"], "restaurant_name": restaurant["name"],
             "visit_date": reservation["visit_date"], "visit_time": reservation["visit_time"],
             "members": reservation["members"], "cuisine_preference": reservation["cuisine_preference"],
@@ -953,24 +983,27 @@ def reservation_summary(reservation_id: int, now: datetime | None = None,
 # ---------- report ----------
 @app.get("/stats", tags=["owners"], summary="Booking report of your restaurants (owner)")
 def stats(owner_id: int, now: datetime | None = None, x_role: str | None = Header(default=None)):
+    """Aggregate bookings, guests, expected revenue, bookmarks, and top venue for `owner_id`."""
     check_role(x_role, ["owner"])
     find_owner(owner_id)
     current = pick_now(now)
 
-    per_restaurant = {}                                  # restaurant_id -> its numbers
+    # Initialize per-restaurant counters for every venue belonging to this owner
+    per_restaurant = {}
     for restaurant in restaurants:
         if restaurant["owner_id"] == owner_id:
             per_restaurant[restaurant["id"]] = {"restaurant_id": restaurant["id"],
                                                 "name": restaurant["name"], "reservations": 0,
                                                 "guests": 0, "expected_revenue": 0}
+
     total = 0
     upcoming = 0
     guests = 0
     revenue = 0
     for reservation in reservations:
         numbers = per_restaurant.get(reservation["restaurant_id"])
-        if numbers is None:                              # a reservation at someone else's restaurant
-            continue
+        if numbers is None:
+            continue  # Skip reservations belonging to other owners' restaurants
         total = total + 1
         guests = guests + reservation["members"]
         revenue = revenue + reservation["estimated_cost"]
@@ -980,12 +1013,9 @@ def stats(owner_id: int, now: datetime | None = None, x_role: str | None = Heade
         if is_upcoming(reservation, current):
             upcoming = upcoming + 1
 
-    saved = 0
-    for bookmark in bookmarks:
-        if bookmark["restaurant_id"] in per_restaurant:
-            saved = saved + 1
+    saved = sum(1 for b in bookmarks if b["restaurant_id"] in per_restaurant)
 
-    # Most booked restaurant: highest count; on a tie the smaller id wins.
+    # Determine most booked restaurant (lowest restaurant_id wins ties)
     most_booked = None
     best_count = 0
     for restaurant_id in sorted(per_restaurant):
@@ -993,9 +1023,7 @@ def stats(owner_id: int, now: datetime | None = None, x_role: str | None = Heade
             best_count = per_restaurant[restaurant_id]["reservations"]
             most_booked = restaurant_id
 
-    average_party = 0
-    if total > 0:
-        average_party = round(guests / total, 1)
+    average_party = round(guests / total, 1) if total > 0 else 0
 
     return {
         "restaurants": len(per_restaurant),
